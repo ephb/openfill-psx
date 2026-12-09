@@ -4,6 +4,7 @@ const ps = require("./src/photoshop");
 const { PROVIDERS, getProvider } = require("./src/providers/index");
 const { runGeneration, UserError } = require("./src/pipeline");
 const settings = require("./src/settings");
+const { estimate } = require("./src/pricing");
 const { toBase64 } = require("./src/bytes");
 
 const $ = (id) => document.getElementById(id);
@@ -12,10 +13,13 @@ const TIERS = [
   { id: "1K", label: "1K (fast)" },
   { id: "2K", label: "2K" },
   { id: "4K", label: "4K (slow, costly)" },
+  { id: "8K", label: "8K (Nano Banana 3 only)" },
 ];
 
 let prefs = settings.loadPrefs();
 let busy = false;
+let priceBusy = false;
+let references = [];
 let lastRun = null; // { placed, count, active }
 
 // ---------- pickers ----------
@@ -91,6 +95,7 @@ function buildServicePickers() {
   $("customModelRow").hidden = prefs.models[provider.id] !== CUSTOM;
   $("customModel").value = prefs.customModel[provider.id] || "";
   $("qualityCell").hidden = !provider.qualities;
+  $("geminiConsistency").hidden = provider.id !== "gemini";
   if (provider.qualities) {
     if (!provider.qualities.includes(prefs.quality)) prefs.quality = provider.qualities[0];
     makePicker("quality", provider.qualities.map((q) => ({ id: q, label: q[0].toUpperCase() + q.slice(1) })), prefs.quality, (q) => {
@@ -107,10 +112,10 @@ function renderMode() {
     if (b.dataset.mode === prefs.mode) b.setAttribute("selected", "");
     else b.removeAttribute("selected");
   });
-  $("promptRow").hidden = prefs.mode === "remove";
+  $("promptRow").hidden = false;
   $("removeHint").hidden = prefs.mode !== "remove";
   $("expandRow").hidden = prefs.mode !== "expand";
-  $("promptLabel").textContent = prefs.mode === "expand" ? "Prompt (optional)" : "Prompt";
+  $("promptLabel").textContent = prefs.mode === "expand" ? "Prompt (optional)" : prefs.mode === "remove" ? "Follow-up (Refine only)" : "Prompt";
   if (!busy) $("generate").textContent = { fill: "Generate", remove: "Remove", expand: "Expand" }[prefs.mode];
 }
 
@@ -136,6 +141,7 @@ function setBusy(b) {
 }
 
 function persist() {
+  refreshPrice();
   settings.savePrefs(prefs);
 }
 
@@ -148,7 +154,7 @@ function dataUrl(r) {
 function renderThumbs(results) {
   const box = $("thumbs");
   box.innerHTML = "";
-  $("results").hidden = results.length < 2;
+  $("results").hidden = false;
   results.forEach((r, i) => {
     const div = document.createElement("div");
     div.className = i === lastRun.active ? "thumb active" : "thumb";
@@ -175,7 +181,7 @@ async function chooseVariation(i) {
 
 let cancelRequested = false;
 
-async function generate() {
+async function generate(refine = false) {
   if (busy) {
     // While running, the button is Cancel. The request already sent can't be recalled,
     // but its result is thrown away and the document is left untouched.
@@ -185,6 +191,9 @@ async function generate() {
   }
   const provider = getProvider(prefs.provider);
   const model = currentModel();
+  const previous = refine === true ? lastRun : null;
+  if(previous && (provider.id!=="gemini" || previous.provider!=="gemini" || previous.model!==model || previous.mode!==prefs.mode || !previous.anchor || !previous.anchor.job || !previous.results[previous.active].continuation)) return setStatus("Refine requires a previous Gemini Fill/Remove result with the same model and mode.","error");
+  if(refine === true && !previous) return setStatus("Generate an image first.","error");
   if (!model) return setStatus("Enter a model ID first.", "error");
   const apiKey = await settings.getKey(provider.id);
   if (!apiKey) {
@@ -192,6 +201,7 @@ async function generate() {
     return setStatus(`Add your ${provider.name} API key below first.`, "error");
   }
   const prompt = $("prompt").value || "";
+  if(previous && !prompt.trim())return setStatus("Enter a follow-up instruction first.","error");
   if (prompt.length > 4000) return setStatus("Prompt is too long (4,000 characters max).", "error");
 
   cancelRequested = false;
@@ -210,6 +220,26 @@ async function generate() {
       fetch: (url, init) => fetch(url, init),
       apiKey,
       model,
+      onRequest: value=>{
+        $("inputPreview").src="data:image/png;base64,"+value.image;
+        $("maskPreview").src="data:image/png;base64,"+value.mask;
+        $("requestSummary").value=value.summary;
+      },
+      anchor: previous && previous.anchor,
+      continuation: previous && previous.results[previous.active].continuation,
+      references: references.map(r=>({...r,role:prefs.referenceRole})),
+      preserveDetails: prefs.preserveDetails,
+      systemInstruction: prefs.systemInstruction,
+      thinking: prefs.thinking,
+      hardMask: prefs.hardMask,
+      sceneReference: prefs.sceneReference,
+      maskGrow: prefs.maskGrow,
+      forceResolution: prefs.forceResolution,
+      context: prefs.context,
+      inputDetail: prefs.inputDetail,
+      feather: prefs.feather,
+      promptMode: prefs.promptMode,
+      extraInstructions: prefs.extraInstructions,
       mode: prefs.mode,
       prompt,
       n: prefs.n,
@@ -222,7 +252,7 @@ async function generate() {
       },
       cancelled: () => cancelRequested,
     });
-    lastRun = { placed: out.placed, count: out.results.length, active: 0 };
+    lastRun = { placed: out.placed, count: out.results.length, active: 0, results:out.results, anchor:out.anchor, provider:provider.id, model, mode:prefs.mode };
     renderThumbs(out.results);
     let msg = `Done in ${Math.round((Date.now() - started) / 1000)}s.`;
     if (out.results.length < prefs.n) msg += ` ${prefs.n - out.results.length} variation(s) were blocked or failed.`;
@@ -266,7 +296,15 @@ function bind() {
       persist();
     })
   );
-  $("generate").addEventListener("click", generate);
+  $("generate").addEventListener("click", () => generate(false));
+  $("inspectRequest").addEventListener("click",()=>{$("requestPreview").hidden=!$("requestPreview").hidden;});
+  $("refine").addEventListener("click", () => generate(true));
+  $("addReferences").addEventListener("click", async()=>{
+    if(busy)return;
+    try { const picked=await ps.loadReferenceFiles(); references=references.concat(picked).slice(0,2); renderReferences(); }
+    catch(e){setStatus(e.message||String(e),"error");}
+  });
+  $("clearReferences").addEventListener("click",()=>{if(!busy){references=[];renderReferences();}});
   $("toggleSettings").addEventListener("click", () => {
     $("settings").hidden = !$("settings").hidden;
   });
@@ -298,6 +336,26 @@ async function showSavedKeys() {
   }
 }
 
+function renderReferences(){
+  const box=$("referenceThumbs");box.innerHTML="";
+  references.forEach(r=>{const img=document.createElement("img");img.src=`data:${r.mime};base64,${r.data}`;img.style.width="80px";img.setAttribute("alt",r.name);box.appendChild(img);});
+}
+for (const [id, items] of Object.entries({
+  thinking: [{id:"default",label:"Model default"},{id:"minimal",label:"Minimal (supported models)"},{id:"medium",label:"Medium (Nano Banana 3 / 2.1)"},{id:"high",label:"High (slower; supported models)"}],
+  promptMode: [{id:"geometry",label:"Preserve architecture and camera"},{id:"standard",label:"Match lighting and style"},{id:"raw",label:"My prompt only (region mask kept)"}],
+  context: [{id:0.15,label:"Tight (15%)"},{id:0.35,label:"Balanced (35%)"},{id:0.75,label:"Wide (75%)"},{id:1.5,label:"Very wide (150%)"}],
+  inputDetail: [{id:2048,label:"2K"},{id:4096,label:"4K detail"}]
+})) makePicker(id,items,prefs[id],v=>{prefs[id]=v;persist();});
+$("forceResolution").checked=prefs.forceResolution;
+$("forceResolution").addEventListener("change",()=>{prefs.forceResolution=!!$("forceResolution").checked;persist();});
+$("hardMask").checked=prefs.hardMask;
+$("hardMask").addEventListener("change",()=>{prefs.hardMask=!!$("hardMask").checked;persist();});
+$("sceneReference").checked=prefs.sceneReference;
+$("sceneReference").addEventListener("change",()=>{prefs.sceneReference=!!$("sceneReference").checked;persist();});
+for(const id of ["feather","maskGrow","extraInstructions","preserveDetails","systemInstruction","referenceRole"]) {
+  $(id).value=String(prefs[id]);
+  $(id).addEventListener("change",()=>{prefs[id]=["feather","maskGrow"].includes(id)?Math.max(0,Math.min(100,Number($(id).value)||0)):$(id).value.slice(0,4000);persist();});
+}
 buildStaticPickers();
 buildServicePickers();
 bind();
@@ -311,3 +369,23 @@ try {
 } catch (_) {
   /* release build */
 }
+
+// Selection and document changes can happen outside the panel. Refresh read-only geometry.
+
+async function refreshPrice(){
+  const el=$("costEstimate");if(!el)return;
+  if(prefs.provider!=="gemini"){el.textContent="";return;}
+  if(priceBusy||busy)return;
+  priceBusy=true;
+  try{
+    const snapshot=JSON.stringify(prefs),model=currentModel();
+    const doc=await ps.getDocument();
+    const selection=doc&&prefs.mode!=="expand"?await ps.getSelectionBounds(doc.id):null;
+    const value=estimate(prefs,model,getProvider("gemini"),doc,selection);
+    if(snapshot!==JSON.stringify(prefs))return;
+    el.textContent=value?`Generate image-output estimate: $${value.outputUsd.toFixed(4)} USD per run (${value.count} × $${value.perImage.toFixed(4)}, ${value.tier}). Input: ${value.input.width}×${value.input.height} crop + mask. Extra references/history add input charges. Refine keeps the original output tier. Plus variable input and thinking charges, tax and possible retries. Standard rates checked 9 Dec 2026.`:"Price unavailable for this model/resolution. Check ai.google.dev/gemini-api/docs/pricing.";
+  }catch(e){el.textContent=e.message||"Estimate unavailable.";}
+  finally{priceBusy=false;}
+}
+refreshPrice();
+setInterval(refreshPrice,2500);

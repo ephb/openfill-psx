@@ -75,4 +75,4 @@ else { $info | Add-Member -NotePropertyName plugins -NotePropertyValue $plugins.
 Write-Utf8NoBom $infoPath (ConvertTo-Json -InputObject $info -Depth 20)
 
 Write-Host "OpenFill $version installed to $dest" -ForegroundColor Green
-Write-Host "Start Photoshop and open Plugins > OpenFill."
+Write-Host "Start Photoshop and open Plugins > OpenFill PSX."

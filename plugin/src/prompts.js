@@ -2,7 +2,7 @@
 
 const MODES = ["fill", "remove", "expand"];
 
-function taskFor(mode, userPrompt) {
+function baseTask(mode, userPrompt) {
   const p = (userPrompt || "").trim();
   if (mode === "remove") {
     return "Remove everything inside the area to change and rebuild the background behind it so the image looks untouched. Do not add new objects, people, text or logos.";
@@ -19,4 +19,11 @@ function taskFor(mode, userPrompt) {
   throw new Error(`Unknown mode: ${mode}`);
 }
 
+function taskFor(mode, userPrompt, options = {}) {
+  let text = options.promptMode === "raw" && (userPrompt || "").trim() ? userPrompt.trim() : baseTask(mode, userPrompt);
+  if (options.promptMode === "geometry") text += " Preserve camera position, focal length, straight lines, perspective, proportions and all existing structural edges. Do not redesign surrounding geometry.";
+  if (options.preserveDetails) text += " Required original details to preserve: " + options.preserveDetails.trim();
+  if (options.extraInstructions) text += " Additional instructions: " + options.extraInstructions.trim();
+  return text;
+}
 module.exports = { MODES, taskFor };

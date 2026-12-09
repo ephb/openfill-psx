@@ -4,7 +4,7 @@ Removes a manual OpenFill install: deletes the plugin folder and its PS.json ent
 Usage:  powershell -ExecutionPolicy Bypass -File uninstall.ps1 [-Id <plugin id>] [-AppDataRoot <path>]
 #>
 param(
-  [string]$Id = "io.github.damanjz.openfill",
+  [string]$Id = "io.github.ephb.openfillpsx",
   [string]$AppDataRoot = $env:APPDATA
 )
 

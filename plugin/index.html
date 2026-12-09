@@ -63,12 +63,57 @@
         </div>
       </section>
 
+      <section>
+        <sp-label>Consistency controls</sp-label>
+        <sp-label>Prompt guidance</sp-label>
+        <sp-picker id="promptMode"><sp-menu slot="options"></sp-menu></sp-picker>
+        <sp-label>Context around selection</sp-label>
+        <sp-picker id="context"><sp-menu slot="options"></sp-menu></sp-picker>
+        <sp-checkbox id="forceResolution">Always use selected output resolution</sp-checkbox>
+        <sp-label>Input detail (larger is slower)</sp-label>
+        <sp-picker id="inputDetail"><sp-menu slot="options"></sp-menu></sp-picker>
+        <sp-label>Model edit margin (document pixels, 0 = selection only)</sp-label>
+        <sp-textfield id="maskGrow" type="number" min="0" max="100"></sp-textfield>
+        <sp-label>Mask feather in document pixels (0 = hard edge)</sp-label>
+        <sp-textfield id="feather" type="number" min="0" max="100"></sp-textfield>
+        <sp-label>Extra instructions (saved)</sp-label>
+        <sp-textarea id="extraInstructions" placeholder="For example: Preserve lighting and exact material colors."></sp-textarea>
+        <div class="hint">Aspect ratio is preserved with edge padding. Untagged PNG results are tagged sRGB; embedded profiles are preserved. AI may still change colors or geometry.</div>
+      </section>
+      <section id="geminiConsistency">
+        <sp-label>Preserve these original details</sp-label>
+        <sp-textarea id="preserveDetails" placeholder="Window spacing, frame thickness, exact lettering, camera, lighting..."></sp-textarea>
+        <sp-label>System instructions (optional, Gemini)</sp-label>
+        <sp-textarea id="systemInstruction" placeholder="Persistent editing rules, sent separately as systemInstruction."></sp-textarea>
+        <sp-checkbox id="hardMask">Native hard mask (Nano Banana 3 only)</sp-checkbox>
+        <div class="hint">Native masks cap source input to the 2K patch budget, with at least 512 px per side. The final Photoshop mask still applies. Other models use semantic guides.</div>
+        <sp-label>Thinking effort</sp-label>
+        <sp-picker id="thinking"><sp-menu slot="options"></sp-menu></sp-picker>
+        <div class="hint">Nano Banana 3 and 2.1 support minimal/medium/high. Nano Banana 2 and 2 Lite support minimal/high. Pro uses its default.</div>
+        <sp-checkbox id="sceneReference">Include original whole scene as context (extra input cost)</sp-checkbox>
+        <sp-label>References (up to two files, kept for this session)</sp-label>
+        <div class="row"><sp-action-button id="addReferences">Add images</sp-action-button><sp-action-button id="clearReferences">Clear</sp-action-button></div>
+        <div id="referenceThumbs" class="thumbs"></div>
+        <sp-label>Reference role</sp-label>
+        <sp-textarea id="referenceRole" placeholder="Use this material sample only on the selected wall."></sp-textarea>
+      </section>
+      <sp-action-button id="inspectRequest">Inspect last request</sp-action-button>
+      <section id="requestPreview" hidden>
+        <sp-label>Last request (credentials omitted)</sp-label>
+        <div class="hint">For refinements, thumbnails show the retained source crop/mask; the conversation also contains previous generated images.</div>
+        <img id="inputPreview" alt="Source crop" />
+        <img id="maskPreview" alt="Model edit guide" />
+        <sp-textarea id="requestSummary" readonly></sp-textarea>
+      </section>
+      <div id="costEstimate" class="hint" aria-live="polite"></div>
       <sp-button id="generate" variant="cta">Generate</sp-button>
       <div id="status" class="status" aria-live="polite"></div>
 
       <section id="results" hidden>
         <sp-label>Variations</sp-label>
         <div id="thumbs" class="thumbs"></div>
+        <sp-button id="refine" variant="secondary">Refine selected result</sp-button>
+        <div class="hint">Enter a follow-up above. Reuses the original region and full conversation; current crop/reference/system settings do not replace the retained inputs. Fill/Remove only. History ends when the panel reloads.</div>
       </section>
 
       <sp-divider size="small"></sp-divider>

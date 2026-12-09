@@ -7,6 +7,19 @@ const DEFAULTS = {
   provider: "openai",
   models: { openai: "gpt-image-2.5-sunburst", gemini: "gemini-nano-banana-2.1" },
   customModel: { openai: "", gemini: "" },
+  referenceRole: "Use as a reference only for the requested change. Preserve all other source details.",
+  hardMask: false,
+  preserveDetails: "",
+  systemInstruction: "",
+  thinking: "default",
+  maskGrow: 0,
+  sceneReference: false,
+  forceResolution: true,
+  context: 0.35,
+  inputDetail: 2048,
+  feather: 4,
+  promptMode: "geometry",
+  extraInstructions: "",
   n: 1,
   quality: "auto",
   maxTier: "2K",
@@ -46,7 +59,7 @@ async function getKey(providerId) {
   } catch (_) {
     /* fall through */
   }
-  return (localStorage.getItem(`openfill.key.${providerId}`) || "").trim();
+  return "";
 }
 
 async function setKey(providerId, value) {
@@ -63,10 +76,7 @@ async function setKey(providerId, value) {
     }
     return "secure";
   }
-  // Older hosts without secure storage: keep it local to this machine's plugin data.
-  if (v) localStorage.setItem(`openfill.key.${providerId}`, v);
-  else localStorage.removeItem(`openfill.key.${providerId}`);
-  return "local";
+  throw new Error("Photoshop secure storage is unavailable. The key was not saved.");
 }
 
 function loadPrefs() {

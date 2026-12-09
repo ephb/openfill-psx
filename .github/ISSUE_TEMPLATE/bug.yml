@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in OpenFill doesn't work as described
+description: Something in OpenFill PSX doesn't work as described
 labels: [bug]
 body:
   - type: input
@@ -12,8 +12,8 @@ body:
   - type: input
     id: openfill
     attributes:
-      label: OpenFill version
-      placeholder: 0.1.0
+      label: OpenFill PSX version
+      placeholder: 0.4.0
     validations:
       required: true
   - type: dropdown
@@ -21,7 +21,7 @@ body:
     attributes:
       label: Service and mode
       multiple: true
-      options: [OpenAI, Google Gemini, Fill, Remove, Expand, Variations, Install / panel]
+      options: [OpenAI, Google Gemini, Fill, Remove, Expand, Variations, Refine, Native hard mask, Install / panel]
   - type: textarea
     id: steps
     attributes:

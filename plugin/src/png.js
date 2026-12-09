@@ -193,6 +193,7 @@ function encodePng(pixels, width, height, components, opts = {}) {
   }
   const ihdr = concat([u32(width), u32(height), Uint8Array.of(8, ct, 0, 0, 0)]);
   const parts = [Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), chunk("IHDR", ihdr)];
+  if (components !== 1) parts.push(chunk("sRGB", Uint8Array.of(0)));
   if (opts.ppi) {
     const ppm = Math.round(opts.ppi / 0.0254);
     parts.push(chunk("pHYs", concat([u32(ppm), u32(ppm), Uint8Array.of(1)])));
@@ -226,4 +227,16 @@ function imageSize(bytes) {
   return null;
 }
 
-module.exports = { encodePng, deflateRaw, zlibCompress, imageSize };
+function tagSrgb(bytes) {
+  if (!imageSize(bytes) || imageSize(bytes).type !== "png") return bytes;
+  const read = o => ((bytes[o]*16777216)+(bytes[o+1]<<16)+(bytes[o+2]<<8)+bytes[o+3])>>>0;
+  let at=8;
+  while(at+12<=bytes.length) {
+    const n=read(at); if(at+12+n>bytes.length) throw new Error("Truncated PNG result");
+    const type=String.fromCharCode(...bytes.subarray(at+4,at+8));
+    if(type==="iCCP"||type==="sRGB") return bytes;
+    at+=12+n;
+  }
+  return concat([bytes.subarray(0,33),chunk("sRGB",Uint8Array.of(0)),bytes.subarray(33)]);
+}
+module.exports = { encodePng, deflateRaw, zlibCompress, imageSize, tagSrgb };

@@ -1,5 +1,7 @@
 /* Follows Photoshop's own theme (light/dark) through the host variables. */
 body {
+  height: 100vh;
+  overflow-y: auto;
   margin: 0;
   color: var(--uxp-host-text-color);
   background-color: var(--uxp-host-background-color);
@@ -78,6 +80,11 @@ sp-textfield,
 sp-textarea {
   width: 100%;
 }
+
+#preserveDetails, #systemInstruction, #referenceRole { height: 60px; }
+
+#requestSummary { height: 240px; }
+#inputPreview, #maskPreview { max-width: 100%; max-height: 240px; object-fit: contain; }
 
 #prompt {
   height: 72px;

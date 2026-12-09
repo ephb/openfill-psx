@@ -4,6 +4,7 @@
 
 const { app, core, action, imaging, constants } = require("photoshop");
 const uxp = require("uxp");
+const { tagSrgb } = require("./png");
 const { to8bit, placeInto, toRGBA, resample, downsampleStrips } = require("./image");
 
 const lfs = uxp.storage.localFileSystem;
@@ -83,8 +84,8 @@ async function modal(name, fn, { historyDocId } = {}) {
   return outcome ? outcome.value : undefined;
 }
 
-async function getDocument() {
-  const d = app.activeDocument;
+async function getDocument(docId) {
+  const d = docId === undefined ? app.activeDocument : findDoc(docId);
   if (!d) return null;
   return { id: d.id, width: Math.round(num(d.width)), height: Math.round(num(d.height)), resolution: num(d.resolution) };
 }
@@ -268,7 +269,7 @@ async function placeFitted(doc, file, crop, trace) {
   const sx = ((crop.right - crop.left) / (b.right - b.left)) * 100;
   const sy = ((crop.bottom - crop.top) / (b.bottom - b.top)) * 100;
   if (Math.abs(sx - 100) > 0.01 || Math.abs(sy - 100) > 0.01) {
-    await layer.scale(sx, sy, constants.AnchorPosition.TOPLEFT);
+    await layer.scale(Math.max(sx, sy), Math.max(sx, sy), constants.AnchorPosition.TOPLEFT);
     b = layerBounds(layer);
     t("scaled", { sx, sy, bounds: b });
   }
@@ -332,7 +333,7 @@ async function commit(o) {
     for (let i = 0; i < o.results.length; i++) {
       const r = o.results[i];
       const ext = /jpe?g/.test(r.mime) ? "jpg" : /webp/.test(r.mime) ? "webp" : "png";
-      const file = await writeTemp(r.bytes, ext);
+      const file = await writeTemp(ext === "png" ? tagSrgb(r.bytes) : r.bytes, ext);
       files.push(file);
       const layer = await placeFitted(doc, file, o.crop, o.trace);
       layer.name = o.results.length > 1 ? `Variation ${i + 1}` : o.name;
@@ -387,7 +388,20 @@ async function showVariation(placed, index) {
   );
 }
 
+async function loadReferenceFiles() {
+  const files = await lfs.getFileForOpening({types:["png","jpg","jpeg","webp"],allowMultiple:true});
+  if(!files)return [];
+  const out=[];const {toBase64}=require("./bytes");
+  for(const file of (Array.isArray(files)?files:[files]).slice(0,2)) {
+    const bytes=new Uint8Array(await file.read({format:formats.binary}));
+    if(bytes.length>16*1024*1024)throw new HostError("Reference must be smaller than 16 MB.");
+    const ext=file.name.split(".").pop().toLowerCase();
+    out.push({name:file.name,data:toBase64(bytes),mime:ext==="png"?"image/png":ext==="webp"?"image/webp":"image/jpeg"});
+  }
+  return out;
+}
 module.exports = {
+  loadReferenceFiles,
   HostError,
   bp,
   ensureSupported,

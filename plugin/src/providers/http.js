@@ -29,15 +29,11 @@ async function postJson({ fetch, url, headers, body, classify, retries = 2, host
         body: JSON.stringify(body),
       });
     } catch (e) {
-      const err = new ProviderError(`Can't reach ${host}. Check your internet connection.`, {
+      const err = new ProviderError(`Connection to ${host} was interrupted. The request may have been billed; check before retrying.`, {
         code: "network",
-        retryable: true,
+        retryable: false,
         detail: String((e && e.message) || e),
       });
-      if (attempt++ < retries) {
-        await sleep(backoff(attempt));
-        continue;
-      }
       throw err;
     }
     const text = await res.text();

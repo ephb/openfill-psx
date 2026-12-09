@@ -112,7 +112,7 @@ function main() {
 
   fs.mkdirSync(DIST, { recursive: true });
   for (const f of fs.readdirSync(DIST)) fs.rmSync(path.join(DIST, f));
-  const base = `openfill-${manifest.version}`;
+  const base = `openfill-psx-${manifest.version}`;
   fs.writeFileSync(path.join(DIST, `${base}.ccx`), ccx);
   fs.writeFileSync(path.join(DIST, `${base}-windows.zip`), winZip);
   console.log(`Built dist/${base}.ccx (${(ccx.length / 1024).toFixed(1)} KB) and dist/${base}-windows.zip (${(winZip.length / 1024).toFixed(1)} KB), ${files.length} plugin files`);

@@ -102,7 +102,7 @@ test("PNG encodes gray, RGB and RGBA losslessly with valid chunks", () => {
     assert.equal(d.h, h);
     assert.equal(d.comps, comps);
     assert.deepEqual(d.px, px);
-    assert.deepEqual(d.types, ["IHDR", "pHYs", "IDAT", "IEND"]);
+    assert.deepEqual(d.types, comps === 1 ? ["IHDR", "pHYs", "IDAT", "IEND"] : ["IHDR", "sRGB", "pHYs", "IDAT", "IEND"]);
     assert.deepEqual(imageSize(png), { width: w, height: h, type: "png" });
   }
   assert.throws(() => encodePng(new Uint8Array(5), 2, 2, 3));

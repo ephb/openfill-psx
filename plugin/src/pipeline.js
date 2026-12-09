@@ -7,6 +7,7 @@
 const { computeCrop, inputSize, planExpand } = require("./geometry");
 const { resample, toRGB, dilate, coverage, placeInto, borderMask } = require("./image");
 const { taskFor } = require("./prompts");
+const { padJob } = require("./quality");
 
 class UserError extends Error {}
 
@@ -42,13 +43,13 @@ function intersect(a, b) {
 }
 
 /** Phase 1 for fill/remove: read inside the current document. */
-async function readFill(ps, doc, fit, mode) {
+async function readFill(ps, doc, fit, mode, options = {}) {
   const selection = await ps.getSelectionBounds(doc.id);
   if (!selection) {
     throw new UserError(mode === "remove" ? "Select the object to remove first." : "Make a selection first (any selection tool).");
   }
-  const geo = asUserError(() => computeCrop({ docWidth: doc.width, docHeight: doc.height, selection, fit }));
-  const inp = inputSize(geo.target);
+  const geo = asUserError(() => computeCrop({ docWidth: doc.width, docHeight: doc.height, selection, fit, context: options.context === undefined ? 0.35 : options.context }));
+  const inp = inputSize({ width: geo.crop.right-geo.crop.left, height: geo.crop.bottom-geo.crop.top }, options.inputDetail || 2048);
   const px = await ps.readComposite(doc.id, geo.crop, inp);
   let rgb = toRGB(px.data, px.width, px.height, px.components);
   if (px.width !== inp.width || px.height !== inp.height) rgb = resample(rgb, px.width, px.height, 3, inp.width, inp.height);
@@ -63,11 +64,11 @@ async function readFill(ps, doc, fit, mode) {
 }
 
 /** Phase 1 for expand: work on a virtual, larger canvas; the real canvas changes only at commit. */
-async function readExpand(ps, doc, fit, expand) {
+async function readExpand(ps, doc, fit, expand, options = {}) {
   const plan = asUserError(() => planExpand({ docWidth: doc.width, docHeight: doc.height, percent: expand.percent, sides: expand.sides }));
   const selection = borderBounds(plan.newWidth, plan.newHeight, plan.keep);
-  const geo = asUserError(() => computeCrop({ docWidth: plan.newWidth, docHeight: plan.newHeight, selection, fit }));
-  const inp = inputSize(geo.target);
+  const geo = asUserError(() => computeCrop({ docWidth: plan.newWidth, docHeight: plan.newHeight, selection, fit, context: options.context === undefined ? 0.35 : options.context }));
+  const inp = inputSize({ width: geo.crop.right-geo.crop.left, height: geo.crop.bottom-geo.crop.top }, options.inputDetail || 2048);
   const inter = intersect(geo.crop, plan.original);
   const cw = geo.crop.right - geo.crop.left;
   const ch = geo.crop.bottom - geo.crop.top;
@@ -112,14 +113,31 @@ async function runGeneration(o) {
   if (ps.ensureSupported) asUserError(() => ps.ensureSupported());
   const doc = await ps.getDocument();
   if (!doc) throw new UserError("Open a document first.");
-  const fit = (w, h) => provider.fitSize(o.model, w, h, o.maxTier || "2K");
+  const fit = (w, h) => provider.fitSize(o.model, o.forceResolution ? w * 1000 : w, o.forceResolution ? h * 1000 : h, o.maxTier || "2K");
 
   progress("Reading the image");
-  const job = await ps.modal("OpenFill: read", () => (mode === "expand" ? readExpand(ps, doc, fit, o.expand) : readFill(ps, doc, fit, mode)));
+  let job;
+  if(o.anchor) {
+    const a=o.anchor;
+    if(doc.id!==a.docId || doc.width!==a.width || doc.height!==a.height) throw new UserError("Refinement needs the original document at its original dimensions.");
+    job=a.job;
+  } else {
+    job = await ps.modal("OpenFill: read", async () => {
+      const value=mode === "expand" ? await readExpand(ps, doc, fit, o.expand, o) : await readFill(ps, doc, fit, mode, o);
+      if(o.sceneReference && provider.id==="gemini") {
+        const size=inputSize({width:doc.width,height:doc.height},2048);
+        const px=await ps.readComposite(doc.id,{left:0,top:0,right:doc.width,bottom:doc.height},size);
+        const {encodePng}=require("./png");const {toBase64}=require("./bytes");
+        value.sceneReference={mime:"image/png",data:toBase64(encodePng(toRGB(px.data,px.width,px.height,px.components),px.width,px.height,3)),role:"Whole original scene for lighting and perspective context only. Edit Image 1, not this whole-scene reference. Keep the camera and framing of Image 1."};
+      }
+      return value;
+    });
+    padJob(job, o.inputDetail || 2048, o.model === "gemini-nano-banana-3" && o.hardMask);
+  }
   checkCancel();
 
   // A little extra room so the model can blend; the Photoshop layer mask still uses the exact selection.
-  const modelMask = dilate(job.mask, job.inp.width, job.inp.height, Math.max(2, Math.round(Math.max(job.inp.width, job.inp.height) * 0.01)));
+  const modelMask = dilate(job.mask, job.inp.width, job.inp.height, o.maskGrow === undefined ? Math.max(2, Math.round(Math.max(job.inp.width, job.inp.height) * 0.01)) : Math.max(0, Math.round(o.maskGrow * job.inp.width / (job.geo.crop.right-job.geo.crop.left))));
 
   progress(`Generating with ${provider.name}`);
   const results = await provider.generate({
@@ -128,7 +146,14 @@ async function runGeneration(o) {
     model: o.model,
     image: { rgb: job.rgb, width: job.inp.width, height: job.inp.height },
     mask: modelMask,
-    task: taskFor(mode, o.prompt),
+    task: o.continuation ? taskFor("fill", o.prompt, {...o,promptMode:"raw"}) : taskFor(mode, o.prompt, o),
+    promptOnly: o.promptMode === "raw",
+    systemInstruction: o.systemInstruction,
+    thinking: o.thinking,
+    hardMask: o.hardMask,
+    onRequest: o.onRequest,
+    continuation: o.continuation,
+    references: (job.sceneReference ? [job.sceneReference] : []).concat(o.references || []),
     n: Math.max(1, Math.min(4, o.n || 1)),
     target: job.geo.target,
     quality: o.quality,
@@ -137,10 +162,12 @@ async function runGeneration(o) {
 
   progress("Placing the result");
   const crop = job.geo.crop;
-  const feather = Math.max(2, Math.min(24, Math.round(Math.max(crop.right - crop.left, crop.bottom - crop.top) * 0.004)));
+  const feather = o.feather === undefined ? Math.max(2, Math.min(24, Math.round(Math.max(crop.right - crop.left, crop.bottom - crop.top) * 0.004))) : o.feather;
   const name = layerName(mode, o.prompt);
+  const currentDoc=await ps.getDocument(doc.id);
+  if(!currentDoc || currentDoc.id!==doc.id || currentDoc.width!==doc.width || currentDoc.height!==doc.height) throw new UserError("Source document dimensions changed. Generate again without resizing the source.");
   const placed = await ps.modal(name, () => ps.commit({ docId: doc.id, results, crop, name, feather, selection: job.restore, trace: o.trace }), { historyDocId: doc.id });
-  return { results, placed, crop, target: job.geo.target, softness: job.geo.softness };
+  return { results, placed, crop, target: job.geo.target, softness: job.geo.softness, anchor: {docId:doc.id,width:mode==="expand"?job.restore.plan.newWidth:doc.width,height:mode==="expand"?job.restore.plan.newHeight:doc.height,job:mode==="expand"?null:job} };
 }
 
 module.exports = { runGeneration, layerName, borderBounds, UserError };

@@ -2,8 +2,10 @@ name: ci
 
 on:
   pull_request:
+    branches: [develop, main]
+  workflow_dispatch:
   push:
-    branches: [main]
+    branches: [develop, main]
 
 permissions:
   contents: read
@@ -26,7 +28,7 @@ jobs:
       - name: Package builds and leaves the self-test out
         run: |
           npm run package
-          node -e "const z=require('fs').readFileSync('dist/openfill-'+require('./package.json').version+'.ccx');if(z.includes('selftest.js'))throw new Error('selftest.js shipped in the .ccx');console.log('ccx ok,',z.length,'bytes')"
+          npm run verify-package
 
   installer:
     name: installer (windows)
@@ -42,26 +44,33 @@ jobs:
           @{ plugins = @(@{ pluginId = "com.other"; name = "Other"; path = '$localPlugins\External\com.other'; status = "enabled"; type = "uxp"; versionString = "1.0.0" }) } | ConvertTo-Json -Depth 5 | Set-Content "$root\Adobe\UXP\PluginsInfo\v1\PS.json" -Encoding ascii
           powershell -NoProfile -ExecutionPolicy Bypass -File installer/install.ps1 -Source plugin -AppDataRoot $root
           $info = Get-Content "$root\Adobe\UXP\PluginsInfo\v1\PS.json" -Raw | ConvertFrom-Json
-          $mine = @($info.plugins | Where-Object pluginId -eq "io.github.damanjz.openfill")
+          $mine = @($info.plugins | Where-Object pluginId -eq "io.github.ephb.openfillpsx")
           if ($mine.Count -ne 1) { throw "expected one OpenFill entry, got $($mine.Count)" }
-          if ($mine[0].path -ne '$localPlugins\External\io.github.damanjz.openfill') { throw "path must use backslashes, got $($mine[0].path)" }
+          if ($mine[0].path -ne '$localPlugins\External\io.github.ephb.openfillpsx') { throw "path must use backslashes, got $($mine[0].path)" }
           if (-not (@($info.plugins | Where-Object pluginId -eq "com.other"))) { throw "installer dropped another plugin" }
-          if (-not (Test-Path "$root\Adobe\UXP\Plugins\External\io.github.damanjz.openfill\manifest.json")) { throw "plugin files missing" }
+          if (-not (Test-Path "$root\Adobe\UXP\Plugins\External\io.github.ephb.openfillpsx\manifest.json")) { throw "plugin files missing" }
           $bytes = [IO.File]::ReadAllBytes("$root\Adobe\UXP\PluginsInfo\v1\PS.json")
           if ($bytes[0] -eq 0xEF) { throw "PS.json written with a BOM" }
           powershell -NoProfile -ExecutionPolicy Bypass -File installer/uninstall.ps1 -AppDataRoot $root
           $after = Get-Content "$root\Adobe\UXP\PluginsInfo\v1\PS.json" -Raw | ConvertFrom-Json
-          if (@($after.plugins | Where-Object pluginId -eq "io.github.damanjz.openfill").Count) { throw "uninstall left the entry" }
-          if (Test-Path "$root\Adobe\UXP\Plugins\External\io.github.damanjz.openfill") { throw "uninstall left files" }
+          if (@($after.plugins | Where-Object pluginId -eq "io.github.ephb.openfillpsx").Count) { throw "uninstall left the entry" }
+          if (Test-Path "$root\Adobe\UXP\Plugins\External\io.github.ephb.openfillpsx") { throw "uninstall left files" }
           "installer ok"
 
-  ci:
-    name: ci
-    if: always()
+  build:
+    name: installable artifacts
     needs: [unit, installer]
     runs-on: ubuntu-latest
     steps:
-      - run: |
-          if [ "${{ needs.unit.result }}" != "success" ] || [ "${{ needs.installer.result }}" != "success" ]; then
-            echo "unit: ${{ needs.unit.result }}, installer: ${{ needs.installer.result }}"; exit 1
-          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm run package
+      - run: npm run verify-package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openfill-psx-${{ github.sha }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30

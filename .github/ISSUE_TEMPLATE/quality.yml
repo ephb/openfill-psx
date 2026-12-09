@@ -1,0 +1,29 @@
+name: Fidelity or model regression
+description: Report input drift, seams, incorrect colors or Nano Banana model behavior
+labels: [bug]
+body:
+  - type: input
+    id: versions
+    attributes:
+      label: Plugin and Photoshop versions
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Exact model ID and output resolution
+    validations:
+      required: true
+  - type: textarea
+    id: settings
+    attributes:
+      label: Reproduction and settings
+      description: Include prompt, context, input detail, margin, feather, native-mask setting and thinking. Use an image you can share publicly. Never include API keys or raw authenticated captures.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What changed unexpectedly?
+    validations:
+      required: true
